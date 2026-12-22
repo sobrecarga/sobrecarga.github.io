@@ -147,7 +147,7 @@ async function ajGuardar(id){const a=st.aj;a.nota=(($('#ajn')||{}).value??a.nota
   catch(e){st.msg='No se pudo guardar: '+e.message+(String(e.message).includes('ajustes')?' · ¿Ya corriste el script supabase-v92-ajustes.sql?':'');render()}}
 /* v271: cambiar el orden de los días de una rutina propia sin rehacer el archivo */
 const CED_K=['profile','params','prefs','inj','avoid','swap','swapCtx','seed','own','custom','clv'];
-function estadoBase(p,app){const a=(p||{}).ajustes||{};let e=app?JSON.parse(JSON.stringify(app)):null;if(a.estado&&a.ts>((e&&e.coachTs)||0))e=Object.assign(e||{},JSON.parse(JSON.stringify(a.estado)));return e}
+function estadoBase(p,app){const a=(p||{}).ajustes||{};let e=app?JSON.parse(JSON.stringify(app)):null;if(a.estado&&a.ts>((e&&e.coachEstTs)||0))e=Object.assign(e||{},JSON.parse(JSON.stringify(a.estado)));return e}
 const ownDe=e=>e&&e.own&&e.own.on&&Array.isArray(e.own.days)&&e.own.days.length>1?e.own.days:null;
 /* «Pierna 1» y «Pierna 2» se renumeran según el orden nuevo */
 function renumerar(L){const g={};L.forEach((n,i)=>{const m=/^(\D*?\S)\s+(\d+)(?=\s*(?:·|-|:|$))/.exec(n);if(m)(g[m[1].toLowerCase()]=g[m[1].toLowerCase()]||[]).push([i,+m[2],m[1]])});
@@ -340,10 +340,10 @@ let CED_HTML=null;
 async function cedFuente(){if(st.cedLocal)return st.cedLocal;if(CED_HTML)return CED_HTML;const r=await fetch(cfg().url+'/storage/v1/object/public/app/index.html?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error('No pude bajar la app publicada.');CED_HTML=await r.text();return CED_HTML}
 function cedHdr(){let w=$('#cedw');if(!st.ced){if(w)w.remove();return}
   if(!w){w=document.createElement('div');w.id='cedw';w.innerHTML='<div class="cedbox"><div id="cedh"></div><iframe id="cedf" title="App del cliente" allow="autoplay *" sandbox="allow-scripts allow-popups allow-modals allow-downloads"></iframe></div>';document.body.appendChild(w)}
-  const o=st.ced;$('#cedh').innerHTML=`<b class="grow">${o.ver?'Viendo su app · ':o.tipo==='borrador'?'Borrador · ':''}${esc(o.nombre||'')}</b><button class="sm" onclick="cedCerrar()">${o.ver?'Cerrar':'Cerrar sin guardar'}</button>${o.msg?`<div class="small ${o.err?'err':'muted'}" style="flex-basis:100%">${esc(o.msg)}</div>`:''}${o.pick?'<input type="file" accept=".html,text/html" onchange="cedArchivo(this)" style="flex-basis:100%">':''}`}
+  const o=st.ced;$('#cedh').innerHTML=`<b class="grow">${o.ver?'Viendo su app · ':o.tipo==='borrador'?'Borrador · ':''}${esc(o.nombre||'')}</b><button class="sm" onclick="cedCerrar()">${o.ver?'Cerrar':'Cerrar sin guardar'}</button>${o.msg?`<div class="small ${o.err?'err':'muted'}" style="flex-basis:100%">${esc(o.msg)}</div>`:''}${o.ver&&o.pend?`<div class="small muted" style="flex-basis:100%">${o.viejo?'Así la tiene hoy en su celular, sin tu último cambio.':'Con tu último cambio. Le llega cuando abra la app.'} ${st.app&&st.app.profile?`<a href="#" onclick="event.preventDefault();cedVer('${o.id}',${!o.viejo})">${o.viejo?'Ver con tu cambio':'Ver como la tiene hoy'}</a>`:''}</div>`:''}${o.pick?'<input type="file" accept=".html,text/html" onchange="cedArchivo(this)" style="flex-basis:100%">':''}`}
 function cedCerrar(){clearTimeout(st.cedT);st.ced=null;cedHdr()}
 async function cedAbrir(o){st.ced=Object.assign({},o,{msg:'Cargando su app…',ok:false,pick:false,err:false});cedHdr();
-  try{cedMontar(await cedFuente())}catch(e){Object.assign(st.ced,{msg:e.message+' Elige el index.html de la versión nueva:',pick:true,err:true});cedHdr()}}
+  const yo=st.ced;try{const h=await cedFuente();if(st.ced!==yo)return;cedMontar(h)}catch(e){if(st.ced!==yo)return;Object.assign(st.ced,{msg:e.message+' Elige el index.html de la versión nueva:',pick:true,err:true});cedHdr()}}
 function cedMontar(h){const i=h.indexOf('<script');if(i<0||h.indexOf('id="app"')<0){Object.assign(st.ced,{msg:'Ese archivo no parece la app.',pick:true,err:true});cedHdr();return}
   const inj=CED_SHIM+'<script>window.MKBASE='+JSON.stringify(cfg().url.replace(/\/$/,'')+'/storage/v1/object/public/app/movekit/').replace(/</g,'\\u003c')+';window.SC_COACH='+JSON.stringify({nombre:st.ced.nombre||'',estado:st.ced.estado||null,sesiones:st.ced.sesiones||null,ver:!!st.ced.ver}).replace(/</g,'\\u003c')+';('+cedMedia.toString()+')();<\/script>';
   $('#cedf').srcdoc=h.slice(0,i)+inj+h.slice(i);clearTimeout(st.cedT);
@@ -362,14 +362,21 @@ addEventListener('message',async e=>{const d=e.data,f=$('#cedf');if(!d||d.t!=='s
     try{await cedGuardar(d.estado);cedCerrar()}catch(err){Object.assign(st.ced,{msg:'No se pudo guardar: '+err.message+(String(err.message).includes('borradores')?' · ¿Ya corriste supabase-v217-borradores.sql?':''),err:true});cedHdr()}}});
 /* v219: sus sesiones van incluidas, para que su app se vea igual que en su celular */
 async function cedSes(id){try{const r=await req('sesiones?user_id=eq.'+id+'&select=data&order=ts.asc&limit=1000');return (r||[]).map(x=>x.data).filter(Boolean)}catch(e){return null}}
-async function cedVer(id){const p=st.clients.find(x=>x.id===id)||{};if(!st.app||!st.app.profile){st.msg='Todavía no ha abierto la app con su cuenta.';render();return}
-  cedAbrir({tipo:'cliente',id,ver:true,nombre:p.nombre||st.app.profile.nom||p.email,estado:JSON.parse(JSON.stringify(st.app)),sesiones:await cedSes(id)})}
+/* v272: su app con lo que ya le enviaste, aunque todavía no la abra. viejo = la última copia que guardó su celular */
+function estadoVista(p,app){const a=(p||{}).ajustes||{},e=estadoBase(p,app);if(!e||!a.ts||a.ts<=((app&&app.coachTs)||0))return e;const pr=e.profile=e.profile||{};
+  if(a.dias&&+a.dias!==+pr.dias){pr.dias=+a.dias;pr.split='';pr.csplit=''}if(a.tiempo)pr.tiempo=+a.tiempo;if(a.nivel)pr.nivel=a.nivel;if(Array.isArray(a.spec))pr.spec=a.spec.slice(0,3);
+  if(Array.isArray(a.avoid)){const v=e.coachAvoid||[];e.avoid=[...new Set((e.avoid||[]).filter(x=>!v.includes(x)).concat(a.avoid))]}
+  if(a.swap&&typeof a.swap==='object'){const v=e.coachSwap||{},c=[pr.disc,pr.disc2].filter(Boolean).join('+');e.swap=Object.assign({},e.swap);e.swapCtx=Object.assign({},e.swapCtx);Object.keys(v).forEach(o=>{if(e.swap[o]===v[o]&&!a.swap[o])delete e.swap[o]});Object.keys(a.swap).forEach(o=>{e.swap[o]=a.swap[o];e.swapCtx[o]=c})}
+  return e}
+async function cedVer(id,viejo){const p=st.clients.find(x=>x.id===id)||{},a=p.ajustes||{},pend=!!(a.ts&&!recibido(a)),e=viejo?JSON.parse(JSON.stringify(st.app||{})):estadoVista(p,st.app);
+  if(!e||!e.profile){st.msg='Todavía no hay un plan que mostrar: ni abrió la app ni le has enviado uno.';render();return}
+  cedAbrir({tipo:'cliente',id,ver:true,viejo:!!viejo,pend,nombre:p.nombre||e.profile.nom||p.email,estado:e,sesiones:await cedSes(id)})}
 async function cedCliente(id){const p=st.clients.find(x=>x.id===id)||{},a=p.ajustes||{};let e=st.app?JSON.parse(JSON.stringify(st.app)):null;
-  if(a.estado&&a.ts>((e&&e.coachTs)||0))e=Object.assign(e||{},JSON.parse(JSON.stringify(a.estado)));
+  if(a.estado&&a.ts>((e&&e.coachEstTs)||0))e=Object.assign(e||{},JSON.parse(JSON.stringify(a.estado)));
   cedAbrir({tipo:'cliente',id,nombre:p.nombre||(e&&e.profile&&e.profile.nom)||p.email,estado:e&&e.profile?e:null,sesiones:await cedSes(id)})}
 function cedVista(p){if(!p.id)return '';const libres=(st.borr||[]).filter(b=>!b.usado_por&&b.ajustes&&b.ajustes.estado),a=p.ajustes||{};
-  return `<div class="card"><h2>Su app</h2><p class="muted small"><b>Ver su app</b> te la muestra tal como la ve en su celular, con su plan, sus pesos y su historial. <b>Editar todo</b> abre su app con sus datos: el cuestionario, todo Perfil y el modo entrenador (nivel, duración del bloque, descargas, descansos y reglas del motor). Al guardar le llega la próxima vez que abra la app, conserva su historial y su plan se sigue ajustando solo.${a.estado&&a.ts?' Último envío: '+esc(new Date(a.ts).toLocaleString('es-MX',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))+'.':''}</p>
-    <div class="row">${st.app&&st.app.profile?`<button class="pri" onclick="cedVer('${p.id}')">Ver su app</button>`:''}<button class="${st.app&&st.app.profile?'':'pri'}" onclick="cedCliente('${p.id}')">${st.app&&st.app.profile?'Editar todo':'Armar su perfil'}</button>
+  return `<div class="card"><h2>Su app</h2><p class="muted small"><b>Ver su app</b> te la muestra con su plan, sus pesos y su historial, e incluye lo que ya le enviaste aunque no la haya abierto. <b>Editar todo</b> abre su app con sus datos: el cuestionario, todo Perfil y el modo entrenador (nivel, duración del bloque, descargas, descansos y reglas del motor). Al guardar le llega la próxima vez que abra la app, conserva su historial y su plan se sigue ajustando solo.${a.estado&&a.ts?' Último envío: '+esc(new Date(a.ts).toLocaleString('es-MX',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))+'.':''}</p>
+    <div class="row">${(st.app&&st.app.profile)||(a.estado&&a.estado.profile)?`<button class="pri" onclick="cedVer('${p.id}')">Ver su app</button>`:''}<button class="${st.app&&st.app.profile?'':'pri'}" onclick="cedCliente('${p.id}')">${st.app&&st.app.profile?'Editar todo':'Armar su perfil'}</button>
     ${libres.length?`<select id="bsel" style="width:auto">${libres.map(b=>`<option value="${b.id}">${esc(b.nombre)}${b.email?' · '+esc(b.email):''}</option>`).join('')}</select><button class="sm" onclick="borrAplicar(+$('#bsel').value,'${p.id}')">Usar este borrador</button>`:''}</div></div>`}
 
 /* Borradores: plan armado antes de que la persona tenga cuenta. Con correo, la base de datos se lo pasa sola al registrarse. */
