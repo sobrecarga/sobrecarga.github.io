@@ -121,29 +121,53 @@ async function extender(id,m){const p=st.clients.find(x=>x.id===id);if(!confirm(
   await cargar()}
 async function pausar(id){if(!confirm('¿Pausar el acceso de '+nom(st.clients.find(x=>x.id===id)||{})+'? No podrá usar la app hasta que lo actives.'))return;const y=new Date(Date.now()-864e5).toISOString().slice(0,10);await req('profiles?id=eq.'+id,{method:'PATCH',body:JSON.stringify({activo_hasta:y})});await cargar()}
 async function guardarNota(id){const n=$('#nn').value,no=$('#nt').value;await req('profiles?id=eq.'+id,{method:'PATCH',body:JSON.stringify({nombre:n,nota:no})});await cargar();abrir(id)}
-async function abrir(id,sid,sub){if(st.sel!==id){st.ord=null;st.app=null}st.sel=id;st.sub=sub||(sid?'sesiones':st.subFor===id?st.sub:'resumen');st.subFor=id;st.sesionAviso=null;st.msg='';st.ses=[];render();try{st.ses=await req('sesiones?user_id=eq.'+id+'&select=id,data,ts&order=ts.desc&limit=40');const a=await req('app_state?user_id=eq.'+id+'&select=data');st.app=a&&a[0]?a[0].data:null;if(typeof sid==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(sid)&&!st.ses.some(x=>x.id===sid)){const rs=await req('sesiones?id=eq.'+encodeURIComponent(sid)+'&user_id=eq.'+id+'&select=id,data,ts&limit=1');if(rs?.[0])st.ses.unshift(rs[0])}st.sesionAviso=st.ses.find(x=>x.id===sid)?.id||null}catch(e){st.err=e.message}render();if(st.sesionAviso)document.querySelector('.pn-selected')?.scrollIntoView({block:'start'})}
+async function abrir(id,sid,sub){const ticket=st.openSeq=(st.openSeq||0)+1;const vigente=()=>ticket===st.openSeq&&st.sel===id;st.calRows=null;st.calError=false;st.syncAt=null;if(st.sel!==id){st.weekBack=0;st.he=null;st.ord=null;st.app=null}st.sel=id;st.sub=sub||(sid?'sesiones':st.subFor===id?st.sub:'resumen');st.subFor=id;st.sesionAviso=null;st.msg='';st.ses=[];render();try{const rows=await req('sesiones?user_id=eq.'+id+'&select=id,data,ts&order=ts.desc,id.desc&limit=40');const a=await req('app_state?user_id=eq.'+id+'&select=data,updated_at');if(!vigente())return;st.ses=rows.slice();st.syncAt=a?.[0]?.updated_at;st.app=a&&a[0]?a[0].data:null;if(typeof sid==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(sid)&&!st.ses.some(x=>x.id===sid)){const rs=await req('sesiones?id=eq.'+encodeURIComponent(sid)+'&user_id=eq.'+id+'&select=id,data,ts&limit=1');if(!vigente())return;if(rs?.[0])st.ses.unshift(rs[0])}st.sesionAviso=st.ses.find(x=>x.id===sid)?.id||null 
+    const summary=rows.slice();
+    if(rows.length>=40){
+      const fields=['day','dayName','meso','week','free','skipped','marcado'].map(k=>'data->'+k).join(',');
+      for(let offset=40;;){
+        const more=await req('sesiones?user_id=eq.'+id+'&select=id,ts,'+fields+'&order=ts.desc,id.desc&limit=250&offset='+offset);
+        if(!vigente())return;
+        summary.push(...more.map(r=>({id:r.id,ts:r.ts,data:r})));
+        if(more.length<250)break;
+        offset+=more.length;
+      }
+    }
+    st.calRows=[...new Map(summary.map(r=>[r.id,r])).values()];
+  }catch(e){if(!vigente())return;st.calError=true;st.err=e.message}render();if(st.sesionAviso)document.querySelector('.pn-selected')?.scrollIntoView({block:'start'})}
 
 /* v92: días a la medida y ajustes del coach sobre el plan automático (profiles.ajustes) */
-const NIVN={novato:'Novato',intermedio:'Intermedio',avanzado:'Avanzado'},MUS=[['pecho','Pecho'],['espalda','Espalda'],['hombros','Hombros'],['biceps','Bíceps'],['triceps','Tríceps'],['cuadriceps','Cuádriceps'],['isquios','Isquiotibiales'],['gluteos','Glúteos'],['pantorrillas','Pantorrillas']];
+const NIVN={novato:'Novato',intermedio:'Intermedio',avanzado:'Avanzado'},MUS=[['pecho','Pecho'],['espalda','Espalda'],['trapecio','Trapecio'],['hombros','Deltoide anterior'],['deltlat','Deltoide lateral'],['deltpost','Deltoide posterior'],['biceps','Bíceps'],['triceps','Tríceps'],['cuadriceps','Cuádriceps'],['isquios','Isquiosurales'],['gluteos','Glúteos'],['pantorrillas','Pantorrillas'],['antebrazo','Antebrazo'],['core','Abdomen']];
 const exN=id=>{const e=EXL.find(x=>x[0]===id);return e?e[1]:id};
 async function darDias(id){const n=parseInt($('#dd').value,10);if(!(n>0&&n<=730)){st.msg='Escribe cuántos días (1 a 730).';render();return}
   const p=st.clients.find(x=>x.id===id),base=p.activo_hasta&&p.activo_hasta>=hoy()?new Date(p.activo_hasta+'T12:00'):new Date();base.setDate(base.getDate()+n);
   await req('profiles?id=eq.'+id,{method:'PATCH',body:JSON.stringify({activo_hasta:base.toISOString().slice(0,10),prueba_hasta:null})});await cargar();await abrir(id);st.msg='Se sumaron '+n+' días.';render()}
 async function fijarFecha(id){const v=$('#df').value;if(!v){st.msg='Elige una fecha.';render();return}
   await req('profiles?id=eq.'+id,{method:'PATCH',body:JSON.stringify({activo_hasta:v,prueba_hasta:null})});await cargar();await abrir(id);st.msg='Acceso hasta el '+fmtD(v)+'.';render()}
-function ajIni(p){const a0=(p&&p.ajustes)||{},e=a0.estado,a=e?Object.assign({},a0,{spec:(e.profile||{}).spec||[],avoid:e.avoid||[],swap:e.swap||{}}):a0;st.aj={dias:a.dias||'',tiempo:a.tiempo||'',nivel:a.nivel||'',spec:(a.spec||[]).slice(),avoid:(a.avoid||[]).slice(),swap:Object.assign({},a.swap||{}),nota:a.nota||''};st.ajFor=p.id;st.ajq='';st.ajq2='';st.ajFrom=''}
+function ajMus(p){
+  const e=estadoBase(p,st.app)||{},pr=e.profile||{},extra=new Set(pr.extraM||[]);
+  if([pr.disc||'general',pr.disc2].some(d=>['fisico','general'].includes(d))&&!(pr.xmOff||[]).includes('aductores'))extra.add('aductores');
+  if(e.meso&&pr.especM===e.meso.number)(pr.espec||[]).forEach(m=>extra.add(m));
+  return MUS.concat(Object.entries({lumbar:'Erectores espinales',aductores:'Aductores',abductores:'Abductores',tibial:'Tibial anterior',cuello:'Cuello'}).filter(([m])=>extra.has(m)||st.aj.spec.includes(m)));
+}
+function ajPrioridad(p){
+  const a=p.ajustes||{},pr=(st.app&&st.app.profile)||{},pend=!recibido(a);
+  const sp=pend?(a.spec??a.estado?.profile?.spec??pr.spec):(pr.spec??a.spec??a.estado?.profile?.spec);
+  return Array.isArray(sp)?[...new Set(sp)].slice(0,3):[];
+}
+function ajIni(p){const a0=(p&&p.ajustes)||{},e=a0.estado,a=e?Object.assign({},a0,{spec:(e.profile||{}).spec||[],avoid:e.avoid||[],swap:e.swap||{}}):a0;st.aj={dias:a.dias||'',tiempo:a.tiempo||'',nivel:a.nivel||'',spec:ajPrioridad(p),specEdit:false,avoid:(a.avoid||[]).slice(),swap:Object.assign({},a.swap||{}),nota:a.nota||''};st.ajFor=p.id;st.ajq='';st.ajq2='';st.ajFrom=''}
 function ajBusca(q,act){q=(q||'').trim().toLowerCase();if(q.length<2)return '';const L=EXL.filter(e=>(e[1]+' '+e[2]).toLowerCase().includes(q)).slice(0,8);
   return L.map(e=>`<button class="sm" onclick="${act}('${e[0]}')">${esc(e[1])} <span class="muted small">${esc(e[2])}</span></button>`).join(' ')||'<span class="muted small">Sin resultados.</span>'}
 function ajAvoid(id){if(!st.aj.avoid.includes(id))st.aj.avoid.push(id);st.ajq='';render()}
 function ajFrom(id){st.ajFrom=id;st.ajq2='';render()}
 function ajTo(id){if(st.ajFrom&&st.ajFrom!==id){st.aj.swap[st.ajFrom]=id}st.ajFrom='';st.ajq2='';render()}
-function ajSpec(m){const L=st.aj.spec;st.aj.spec=L.includes(m)?L.filter(x=>x!==m):L.concat(m).slice(-3);render()}
+function ajSpec(m){const L=st.aj.spec;if(!L.includes(m)&&L.length>=3){st.aj.limit=true;render();return}st.aj.limit=false;st.aj.specEdit=true;st.aj.spec=L.includes(m)?L.filter(x=>x!==m):L.concat(m).slice(-3);render()}
 const recibido=a=>!!(a&&a.ts&&st.app&&(a.estado?(st.app.coachEstTs||0)>=a.ts:(st.app.coachTs||0)>=a.ts));
 async function ajGuardar(id){const a=st.aj;a.nota=(($('#ajn')||{}).value??a.nota??'').trim().slice(0,600);
   const pz=(st.clients.find(x=>x.id===id)||{}).ajustes||{},out={ts:Date.now()};
-  if(pz.estado&&!recibido(pz)){const e=out.estado=JSON.parse(JSON.stringify(pz.estado));e.avoid=a.avoid.slice();e.swap=Object.assign({},a.swap);if(e.profile)e.profile.spec=a.spec.slice()}
-  if(a.dias)out.dias=+a.dias;if(a.tiempo)out.tiempo=+a.tiempo;if(a.nivel)out.nivel=a.nivel;out.spec=a.spec;out.avoid=a.avoid;out.swap=a.swap;if(a.nota)out.nota=a.nota;
-  try{await req('profiles?id=eq.'+id,{method:'PATCH',body:JSON.stringify({ajustes:out})});await cargar();ajIni(st.clients.find(x=>x.id===id));await abrir(id);st.msg='Ajustes guardados. Le llegan la próxima vez que abra la app (si está a media sesión, al terminarla).';render()}
+  if(pz.estado&&!recibido(pz)){const e=out.estado=JSON.parse(JSON.stringify(pz.estado));e.avoid=a.avoid.slice();e.swap=Object.assign({},a.swap);if(e.profile&&a.specEdit){e.profile.spec=a.spec.slice();e.profile.despec=(e.profile.despec||[]).filter(m=>!a.spec.includes(m))}}
+  if(a.dias)out.dias=+a.dias;if(a.tiempo)out.tiempo=+a.tiempo;if(a.nivel)out.nivel=a.nivel;if(a.specEdit||(!recibido(pz)&&Array.isArray(pz.spec)))out.spec=a.spec.slice();out.avoid=a.avoid;out.swap=a.swap;if(a.nota)out.nota=a.nota;
+  try{await req('profiles?id=eq.'+id,{method:'PATCH',body:JSON.stringify({ajustes:conHe(out,pz)})});await cargar();ajIni(st.clients.find(x=>x.id===id));await abrir(id);st.msg='Ajustes guardados. Le llegan la próxima vez que abra la app (si está a media sesión, al terminarla).';render()}
   catch(e){st.msg='No se pudo guardar: '+e.message+(String(e.message).includes('ajustes')?' · ¿Ya corriste el script supabase-v92-ajustes.sql?':'');render()}}
 /* v271: cambiar el orden de los días de una rutina propia sin rehacer el archivo */
 const CED_K=['profile','params','prefs','inj','avoid','swap','swapCtx','seed','own','custom','clv'];
@@ -161,7 +185,7 @@ function ordLetras(u){let L=-1;return u.map((x,k)=>{const ini=!x&&u[k+1];if(ini)
 function ordMover(i,d){const o=st.ord.o,j=i+d;if(j<0||j>=o.length)return;[o[i],o[j]]=[o[j],o[i]];st.ord.msg='';render();const b=document.querySelector(`[data-ord="${j}-${d}"]`);if(b&&!b.disabled)b.focus()}
 /* arma el envío del perfil completo sin perder lo que todavía no recibe */
 function envioDe(p,app,e){const est={};CED_K.forEach(k=>{if(e[k]!==undefined)est[k]=e[k]});if(est.prefs){est.prefs=Object.assign({},est.prefs);delete est.prefs.seen;delete est.prefs.iacc;delete est.prefs.dayTime}if(e.body&&e.body.length)est.body=e.body.slice(-1);
-  const prev=p.ajustes||{},nv={ts:Date.now(),estado:est};['nota','dias','tiempo','nivel'].forEach(k=>{if(prev[k]&&!recibidoEn(prev,app))nv[k]=prev[k]});if(prev.nota)nv.nota=prev.nota;return nv}
+  const prev=p.ajustes||{},nv={ts:Date.now(),estado:est};['nota','dias','tiempo','nivel'].forEach(k=>{if(prev[k]&&!recibidoEn(prev,app))nv[k]=prev[k]});if(prev.nota)nv.nota=prev.nota;return conHe(nv,prev)}
 /* v274: pesos que hay en el gimnasio de cada asesorado (kg) */
 const PSN={db:'Mancuernas',maq:'Máquinas de columna',pol:'Poleas',disc:'Discos (cada uno)'},PSD={db:'2.5 / 5 / 7.5 / 10 / 12.5 / 15 / 17.5 / 20',maq:'5 / 7 / 9 / 14 / 18 / 23 / 30 / 36 / 43 / 50 / 57 / 64 / 70 / 77 / 84 / 91',pol:'5 / 7 / 9 / 14 / 18 / 23 / 30 / 36 / 43 / 50 / 57 / 64 / 70 / 77 / 84 / 91',disc:'2.5 / 5 / 10 / 15 / 20'};
 const psParse=t=>[...new Set((/[\/;]/.test(t)?String(t).replace(/(\d),(\d)/g,'$1.$2'):String(t||'')).split(/[^0-9.]+/).map(Number).filter(v=>v>0&&v<=500))].sort((a,b)=>a-b).slice(0,60);
@@ -187,12 +211,12 @@ function ordVista(p){if(!st.ord||st.ord.id!==p.id)ordIni(p);const q=st.ord;if(!q
     ${mov&&hechas?`<p class="small warn">Ya registró ${hechas} ${hechas===1?'sesión':'sesiones'} en esta semana de su plan. La app marca los días por número, así que puede aparecer como hecho un día distinto.</p>`:''}
     ${q.msg?`<p class="small" role="status">${esc(q.msg)}</p>`:''}
     ${cambio?`<div class="row" style="margin-top:10px"><button class="pri" onclick="ordGuardar()" ${q.busy?'disabled':''}>Guardar y enviar</button><button onclick="st.ord=null;render()" ${q.busy?'disabled':''}>Deshacer</button></div>`:''}</div>`}
-function ajVista(p){if(!p.id)return "";if(!st.aj||st.ajFor!==p.id)ajIni(p);const a=st.aj,pr=(st.app&&st.app.profile)||{},sel=(k,opts,cur)=>`<select onchange="st.aj.${k}=this.value">${opts.map(([v,l])=>`<option value="${v}" ${String(cur)===String(v)?'selected':''}>${l}</option>`).join('')}</select>`;
+function ajVista(p){if(!p.id)return "";if(!st.aj||st.ajFor!==p.id)ajIni(p);const a=st.aj;if(!a.specEdit)a.spec=ajPrioridad(p);const pr=(st.app&&st.app.profile)||{},sel=(k,opts,cur)=>`<select onchange="st.aj.${k}=this.value">${opts.map(([v,l])=>`<option value="${v}" ${String(cur)===String(v)?'selected':''}>${l}</option>`).join('')}</select>`;
   return `<div class="card"><h2>Ajustar su plan</h2><p class="muted small">Cambias lo que necesites y el plan automático se rehace con eso; sigue progresando solo. Lo que dejes en "Como lo tiene" no se toca.</p>
     <div class="row" style="align-items:flex-end;flex-wrap:wrap"><label>Días por semana${sel('dias',[['','Como lo tiene ('+(pr.dias||'–')+')'],...[2,3,4,5,6].map(n=>[n,n+' días'])],a.dias)}</label>
     <label>Tiempo por sesión${sel('tiempo',[['','Como lo tiene ('+(pr.tiempo||'–')+' min)'],...[30,45,60,75,90,120].map(n=>[n,n+' min'])],a.tiempo)}</label>
     <label>Nivel${sel('nivel',[['','Como lo tiene ('+(NIVN[pr.nivel]||'–')+')'],...Object.entries(NIVN)],a.nivel)}</label></div>
-    <p class="small" style="margin:12px 0 4px"><b>Músculos prioritarios</b> <span class="muted">(máximo 3; reciben más series)</span></p><div class="row">${MUS.map(([k,n])=>`<button class="sm ${a.spec.includes(k)?'pri':''}" onclick="ajSpec('${k}')">${n}</button>`).join('')}</div>
+    <p class="small" style="margin:12px 0 4px"><b>Músculos prioritarios</b> <span class="muted">(${a.spec.length}/3) ${a.limit?"Quita uno para elegir otro.":""}</span></p><div class="row">${ajMus(p).map(([k,n])=>`<button aria-pressed="${a.spec.includes(k)}" class="sm ${a.spec.includes(k)?'pri':''}" onclick="ajSpec('${k}')">${n}</button>`).join('')}</div>
     <p class="small" style="margin:12px 0 4px"><b>Ejercicios que no debe hacer</b></p><div class="row">${a.avoid.map(id=>`<span class="pill warn">${esc(exN(id))} <a href="#" onclick="event.preventDefault();st.aj.avoid=st.aj.avoid.filter(x=>x!=='${id}');render()">✕</a></span>`).join(' ')||'<span class="muted small">Ninguno.</span>'}</div>
     <input placeholder="Buscar ejercicio para quitar…" value="${esc(st.ajq||'')}" oninput="st.ajq=this.value;document.getElementById('ajr1').innerHTML=ajBusca(this.value,'ajAvoid')"><div id="ajr1" class="row">${ajBusca(st.ajq,'ajAvoid')}</div>
     <p class="small" style="margin:12px 0 4px"><b>Cambiar un ejercicio por otro</b> <span class="muted">(del mismo músculo para que cuente igual)</span></p><div>${Object.entries(a.swap).map(([o,n])=>`<div class="small">${esc(exN(o))} → <b>${esc(exN(n))}</b> <a href="#" onclick="event.preventDefault();delete st.aj.swap['${o}'];render()">quitar</a></div>`).join('')||'<span class="muted small">Ninguno.</span>'}</div>
@@ -229,7 +253,7 @@ const nom=p=>p.nombre||p.email||'Sin nombre',ini=p=>nom(p).split(/[\s@.]+/).filt
 const av=(p,c='')=>`<span class="av ${c}" aria-hidden="true">${esc(ini(p))}</span>`;
 function hace(ts){const m=Math.floor((Date.now()-new Date(ts))/6e4),a=new Date(ts),b=new Date();a.setHours(0,0,0,0);b.setHours(0,0,0,0);const d=Math.round((b-a)/DIA);return m<1?'ahora':m<60?'hace '+m+' min':d<=0?'hace '+Math.floor(m/60)+' h':d===1?'ayer':d<30?'hace '+d+' días':fmtD(new Date(ts).toISOString())}
 const tono=(n,m)=>!m||n>=m*.8?'':n>=m/2?'w':'b';
-const adh=p=>`<span class="adh"><b>${p.wk}</b>${p.meta?' de '+p.meta:''}<span class="bar"><i class="${tono(p.wk,p.meta)}" style="width:${p.meta?Math.min(100,p.wk/p.meta*100):p.wk?100:0}%"></i></span></span>`;
+const adh=p=>`<span class="adh"><small style="display:block">Últimos 7 días</small><b>${p.wk}</b>${p.meta?' de '+p.meta:''}<span class="bar"><i class="${tono(p.wk,p.meta)}" style="width:${p.meta?Math.min(100,p.wk/p.meta*100):p.wk?100:0}%"></i></span></span>`;
 const topBar=(t,s2,x='')=>`<header class="top"><div class="grow"><h1>${t}</h1>${s2?`<span class="muted small">${s2}</span>`:''}</div>${x}</header>`;
 const btnRe=()=>`<button class="ib" aria-label="Actualizar" onclick="refrescar()">${ico('re')}</button>`;
 const errV=()=>st.err?`<div class="card err small">${esc(st.err)}</div>`:'';
@@ -291,12 +315,37 @@ function vCliente(p){const pr=(st.app&&st.app.profile)||{},[et,ec]=estado(p),a=p
   <div class="seg" role="tablist">${S.map(([k,l])=>`<button role="tab" aria-selected="${st.sub===k}" onclick="irSub('${k}')">${l}</button>`).join('')}</div>
   ${st.msg?`<div class="okmsg small" role="status">${esc(st.msg)}</div>`:''}${errV()}${a.ts&&st.app?`<p class="small ${recibido(a)?'muted':'warn'}" style="margin:0 2px">${recibido(a)?'Ya recibió tu último cambio.':'Tu último cambio está en camino: le llega al abrir la app.'}</p>`:''}${tab(p,pr)}`}
 /* v273: qué días entrenó de lunes a domingo, sin depender de la rutina que tenga cargada */
-function semanaV(){const h=new Date();h.setHours(0,0,0,0);const L=new Date(h);L.setDate(L.getDate()-(L.getDay()+6)%7);
-  const D=[0,1,2,3,4,5,6].map(i=>{const d=new Date(L);d.setDate(d.getDate()+i);return{d,s:st.ses.filter(r=>!(r.data||{}).skipped&&new Date(r.ts).toDateString()===d.toDateString()),f:d>h,hoy:+d===+h}}),n=D.filter(x=>x.s.length).length;
-  return `<div class="card" data-sem><h2>Esta semana</h2><p class="muted small" style="margin:2px 0 4px">${n?'Entrenó '+n+(n===1?' día.':' días.'):'Todavía no llega ningún entreno de esta semana.'} Se ve lo que su celular ya sincronizó.</p>${D.filter(x=>!x.f).map(x=>`<div class="ln"><span class="${x.s.length?'':'muted'}">${esc(x.d.toLocaleDateString('es-MX',{weekday:'long',day:'numeric'}))}${x.hoy?' · hoy':''}</span><span class="${x.s.length?'ok':'muted'}" style="flex:1 1 0">${x.s.length?x.s.map(r=>'✓ '+esc((r.data||{}).dayName||'Sesión')).join('<br>'):'Sin registro'}</span></div>`).join('')}</div>`}
+/* v275: marcar un día como hecho. Viaja en ajustes.hechos y su app lo registra al abrirse (v273 o más nueva) */
+const heDe=a=>((a||{}).hechos||[]).filter(h=>h&&Date.now()-h.ts<14*DIA),conHe=(nv,a)=>{const h=heDe(a);if(h.length)nv.hechos=h;return nv};
+function heDias(p){const e=estadoBase(p,st.app)||{},D=ownDe(e);if(D)return D.map((d,i)=>d.n||'Día '+(i+1));const n=+((e.profile||{}).dias||p.meta||0);return Array.from({length:n},()=>'')}
+async function heCambia(id,f,msg){try{const p=(await req('profiles?id=eq.'+id+'&select=*'))[0],a=Object.assign({},p.ajustes||{}),h=f(heDe(a));a.ts=a.ts||Date.now();a.hechos=h;await req('profiles?id=eq.'+id,{method:'PATCH',body:JSON.stringify({ajustes:a})});const c=st.clients.find(x=>x.id===id);if(c)c.ajustes=a;st.he=null;st.msg=msg}catch(e){st.msg='No se pudo guardar: '+e.message}render()}
+function heMarcar(id,t){const p=st.clients.find(x=>x.id===id)||{},i=+$('#he-d').value,n=heDias(p)[i]||'';heCambia(id,H=>H.filter(h=>new Date(h.ts).toDateString()!==new Date(t).toDateString()).concat({k:'h'+Date.now().toString(36),ts:t,i,n}),'Marcado. Le llega la próxima vez que abra la app.')}
+function cambiaSemana(delta){
+  st.weekBack=Math.max(0,(st.weekBack||0)+delta);st.he=null;render()
+}
+function planResumen(rows,app,sync){
+  const m=app?.meso,stamp=sync?new Date(sync).toLocaleString('es-MX',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'Sin fecha';
+  const head='<div class="card"><h2>Semana del plan</h2><p class="muted small">Última sincronización del perfil · '+esc(stamp)+'</p>';
+  if(m?.number==null||m.week==null)return head+'Sin semana sincronizada.</div>';
+  const days=new Map();
+  for(const r of rows.slice().reverse()){
+    const s=r.data||{};
+    if(s.meso===m.number&&s.week===m.week&&!s.free&&Number.isInteger(s.day)&&s.day>=0)days.set(s.day,r);
+  }
+  const list=[...days].sort(([a],[b])=>a-b);
+  return head+'<b>Bloque '+esc(String(m.number))+' · Semana '+esc(String(m.week))+'</b>'+
+    (list.map(([i,r])=>'<div class="ln"><span>Día '+(i+1)+' · '+esc(r.data.dayName||'Sesión')+'</span><span class="'+(r.data.skipped?'muted':'ok')+'">'+(r.data.skipped?'Omitido':r.data.marcado?'Marcado':'Hecho')+' · '+esc(new Date(r.ts).toLocaleDateString('es-MX',{day:'numeric',month:'short'}))+'</span></div>').join('')||'<p class="muted small">Sin días del plan sincronizados.</p>')+'</div>'
+}
+function semanaV(p){if(p.id&&!st.calRows)return '<div class="card">'+(st.calError?'No se pudo cargar el historial.':'Cargando historial…')+'</div>';
+  const rows=st.calRows||st.ses,back=st.weekBack||0;
+  const h=new Date();h.setHours(0,0,0,0);const L=new Date(h);L.setDate(L.getDate()-(L.getDay()+6)%7-7*back);const H=back?[]:heDe(p.ajustes),ds=heDias(p),ya=(st.app||{}).coachHe||[];
+  const D=[0,1,2,3,4,5,6].map(i=>{const d=new Date(L);d.setDate(d.getDate()+i);return{d,s:rows.filter(r=>!(r.data||{}).skipped&&new Date(r.ts).toDateString()===d.toDateString()),m:H.find(x=>new Date(x.ts).toDateString()===d.toDateString()&&!ya.includes(x.k)),f:d>h,hoy:+d===+h}}),n=D.filter(x=>x.s.length).length;
+  const us=new Set(D.flatMap(x=>x.s.map(r=>(r.data||{}).day)).concat(H.filter(x=>!ya.includes(x.k)&&x.ts>=+L).map(x=>x.i)));
+  const fecha=d=>d.toLocaleDateString('es-MX',{day:'numeric',month:'short',year:'numeric'});
+  return `${planResumen(rows,st.app,st.syncAt)}<div class="card" data-sem><h2>Semana calendario</h2><div class="row"><button class="sm" aria-label="Semana anterior" onclick="cambiaSemana(1)">‹</button><b class="small">${fecha(L)} – ${fecha(D[6].d)}</b><button class="sm" aria-label="Semana siguiente" onclick="cambiaSemana(-1)" ${back?'':'disabled'}>›</button></div><p class="muted small" style="margin:2px 0 4px">${n?'Entrenó '+n+(n===1?' día.':' días.'):'Sin entrenamientos sincronizados en estas fechas.'} Se ve lo que su celular ya sincronizó.</p>${D.filter(x=>!x.f).map(x=>{const t=+x.d+432e5,ab=!back&&st.he===p.id+t;return `<div class="ln"><span class="${x.s.length?'':'muted'}">${esc(x.d.toLocaleDateString('es-MX',{weekday:'long',day:'numeric'}))}${x.hoy?' · hoy':''}</span><span class="${x.s.length?'ok':'muted'}" style="flex:1 1 0">${x.s.length?x.s.map(r=>'✓ '+esc((r.data||{}).dayName||'Sesión')+((r.data||{}).marcado?' <span class="muted small">(marcado por ti)</span>':'')).join('<br>'):x.m?`✓ ${esc(x.m.n||'Día '+(x.m.i+1))}<br><span class="small">Por llegar a su app</span>`:'Sin registro'}</span></div>`}).join('')}</div>`}
 function cResumen(p,pr){const L=p.id?pend(p):[],G=progreso(),u=st.ses.filter(r=>(r.data||{}).fb).slice(0,5),mx=Math.max(p.meta||0,1,...(p.sem||[]));
   return `${L.length?`<div class="list" style="margin-top:12px">${L.map(z=>`<div class="li"><span class="tx"><span class="${z.tono}">${esc(z.t)}</span>${z.det?`<span class="small muted nota">${esc(z.det)}</span>`:''}</span><button class="ib" aria-label="Marcar como atendido: ${esc(z.t)}" onclick="atender('${esc(z.id)}')">${ico('ok')}</button></div>`).join('')}</div>`:''}
-  ${semanaV()}<div class="card"><h2>Constancia</h2><span class="muted small">${p.meta?'Su plan pide '+p.meta+' días por semana':'Entrenos por semana'} · ${p.total||0} en total</span><div class="wk4">${(p.sem||[0,0,0,0]).map((n,i)=>`<div class="col"><div class="tube"><i class="${tono(n,p.meta)}" style="height:${n/mx*100}%"></i></div><b>${n}</b>${['Hace 4 sem','Hace 3 sem','Hace 2 sem','7 días'][i]}</div>`).join('')}</div></div>
+  ${semanaV(p)}<div class="card"><h2>Constancia</h2><span class="muted small">${p.meta?'Su plan pide '+p.meta+' días por semana':'Entrenos por semana'} · ${p.total||0} en total</span><div class="wk4">${(p.sem||[0,0,0,0]).map((n,i)=>`<div class="col"><div class="tube"><i class="${tono(n,p.meta)}" style="height:${n/mx*100}%"></i></div><b>${n}</b>${['Hace 4 sem','Hace 3 sem','Hace 2 sem','7 días'][i]}</div>`).join('')}</div></div>
   <div class="card"><h2>Su plan</h2><div class="ln"><span class="muted">Disciplina</span><span>${esc([pr.disc,pr.disc2].filter(Boolean).map(d=>DN[d]||d).join(' + ')||'–')}</span></div><div class="ln"><span class="muted">Nivel</span><span>${esc(NIVN[pr.nivel]||'–')}</span></div><div class="ln"><span class="muted">Tiempo por sesión</span><span>${esc(pr.tiempo||'–')} min</span></div>${st.app&&st.app.profile?`<div class="row" style="margin-top:8px"><button onclick="cedVer('${p.id}')">Ver su app</button></div>`:''}</div>
   ${u.length?`<div class="card"><h2>Cómo se ha sentido</h2>${u.map(r=>{const f=r.data.fb;return `<div class="ln"><span class="muted">${esc(new Date(r.ts).toLocaleDateString('es-MX',{day:'numeric',month:'short'}))}</span><span>Sueño ${esc(f.sleep??'–')} h · <span class="${+f.fatigue>=4?'warn':''}">fatiga ${esc(f.fatigue??'–')}/5</span>${molesta(f)?' · <span class="bad">molestia</span>':''}</span></div>`}).join('')}</div>`:''}
   ${G.length?`<div class="card"><h2>Cambios en sus ejercicios</h2><p class="muted small" style="margin:2px 0 6px">Su mejor serie de la última vez contra la anterior.</p>${G.map(g=>`<div class="ln"><span>${esc(g.n)}</span><span class="${g.s>0?'ok':g.s<0?'warn':'muted'}">${esc(g.a.kg)}×${esc(g.a.reps)} → ${esc(g.b.kg)}×${esc(g.b.reps)}</span></div>`).join('')}</div>`:''}`}
@@ -366,7 +415,7 @@ function cedMontar(h){const i=h.indexOf('<script');if(i<0||h.indexOf('id="app"')
   st.cedT=setTimeout(()=>{if(st.ced&&!st.ced.ok){Object.assign(st.ced,{msg:'La app publicada todavía no trae el editor. Publica la v217 (o la más nueva) o elige aquí ese index.html:',pick:true,err:true});cedHdr()}},12000)}
 function cedArchivo(inp){const f=inp.files&&inp.files[0];if(!f)return;f.text().then(t=>{st.cedLocal=t;Object.assign(st.ced,{msg:'Cargando su app…',pick:false,err:false});cedHdr();cedMontar(t)})}
 async function cedGuardar(estado){const o=st.ced,ts=Date.now();
-  if(o.tipo==='cliente'){const p=st.clients.find(x=>x.id===o.id)||{},a=p.ajustes||{},nv={ts,estado};if(a.nota)nv.nota=a.nota;
+  if(o.tipo==='cliente'){const p=st.clients.find(x=>x.id===o.id)||{},a=p.ajustes||{},nv={ts,estado};if(a.nota)nv.nota=a.nota;conHe(nv,a);
     await req('profiles?id=eq.'+o.id,{method:'PATCH',body:JSON.stringify({ajustes:nv})});await cargar();ajIni(st.clients.find(x=>x.id===o.id));await abrir(o.id);
     st.msg='Perfil guardado. Le llega la próxima vez que abra la app; su historial y sus pesos no se tocan.'}
   else{await req('borradores?id=eq.'+o.id,{method:'PATCH',body:JSON.stringify({ajustes:{ts,estado},nombre:(estado.profile&&estado.profile.nom)||o.nombre,actualizado:new Date().toISOString()})});await cargarBorr();st.msgB='Borrador de '+o.nombre+' guardado.'}
@@ -380,7 +429,7 @@ addEventListener('message',async e=>{const d=e.data,f=$('#cedf');if(!d||d.t!=='s
 async function cedSes(id){try{const r=await req('sesiones?user_id=eq.'+id+'&select=data&order=ts.asc&limit=1000');return (r||[]).map(x=>x.data).filter(Boolean)}catch(e){return null}}
 /* v272: su app con lo que ya le enviaste, aunque todavía no la abra. viejo = la última copia que guardó su celular */
 function estadoVista(p,app){const a=(p||{}).ajustes||{},e=estadoBase(p,app);if(!e||!a.ts||a.ts<=((app&&app.coachTs)||0))return e;const pr=e.profile=e.profile||{};
-  if(a.dias&&+a.dias!==+pr.dias){pr.dias=+a.dias;pr.split='';pr.csplit=''}if(a.tiempo)pr.tiempo=+a.tiempo;if(a.nivel)pr.nivel=a.nivel;if(Array.isArray(a.spec))pr.spec=a.spec.slice(0,3);
+  if(a.dias&&+a.dias!==+pr.dias){pr.dias=+a.dias;pr.split='';pr.csplit=''}if(a.tiempo)pr.tiempo=+a.tiempo;if(a.nivel)pr.nivel=a.nivel;if(Array.isArray(a.spec)){pr.spec=a.spec.slice(0,3);pr.despec=(pr.despec||[]).filter(m=>!pr.spec.includes(m))}
   if(Array.isArray(a.avoid)){const v=e.coachAvoid||[];e.avoid=[...new Set((e.avoid||[]).filter(x=>!v.includes(x)).concat(a.avoid))]}
   if(a.swap&&typeof a.swap==='object'){const v=e.coachSwap||{},c=[pr.disc,pr.disc2].filter(Boolean).join('+');e.swap=Object.assign({},e.swap);e.swapCtx=Object.assign({},e.swapCtx);Object.keys(v).forEach(o=>{if(e.swap[o]===v[o]&&!a.swap[o])delete e.swap[o]});Object.keys(a.swap).forEach(o=>{e.swap[o]=a.swap[o];e.swapCtx[o]=c})}
   return e}
@@ -409,7 +458,7 @@ async function borrCorreo(id){const em=(($('#bc-'+id)||{}).value||'').trim().toL
 async function borrBorrar(id){if(!confirm('¿Borrar este borrador? No se puede deshacer.'))return;try{await req('borradores?id=eq.'+id,{method:'DELETE'});await cargarBorr();st.msgB='Borrador borrado.'}catch(e){st.msgB='No se pudo borrar: '+e.message}render()}
 async function borrAplicar(bid,uid){const b=(st.borr||[]).find(x=>x.id===bid),e=b&&(b.ajustes||{}).estado,p=st.clients.find(x=>x.id===uid)||{};if(!e){st.msg='Ese borrador todavía no está armado.';render();return}
   if(!confirm('¿Mandar el borrador "'+b.nombre+'" a '+(p.nombre||p.email)+'? Reemplaza su perfil y sus ajustes; su historial se conserva.'))return;
-  try{await req('profiles?id=eq.'+uid,{method:'PATCH',body:JSON.stringify({ajustes:{ts:Date.now(),estado:e}})});await req('borradores?id=eq.'+bid,{method:'PATCH',body:JSON.stringify({usado_por:uid,usado_en:new Date().toISOString()})});
+  try{await req('profiles?id=eq.'+uid,{method:'PATCH',body:JSON.stringify({ajustes:conHe({ts:Date.now(),estado:e},p.ajustes)})});await req('borradores?id=eq.'+bid,{method:'PATCH',body:JSON.stringify({usado_por:uid,usado_en:new Date().toISOString()})});
     await cargar();if(st.sel===uid){ajIni(st.clients.find(x=>x.id===uid));await abrir(uid)}st.msg=st.msgB='Listo: el borrador "'+b.nombre+'" se mandó a '+(p.nombre||p.email)+'. Le llega la próxima vez que abra la app.'}catch(e){st.msg=st.msgB='No se pudo mandar: '+e.message}render()}
 function borrVista(){if(st.borr==null)return st.borrErr?`<div class="card"><h2>Borradores</h2><p class="small err">Falta preparar la base de datos: corre <b>supabase-v217-borradores.sql</b> en Supabase → SQL Editor.</p></div>`:'';
   const est=b=>{const u=b.usado_por&&st.clients.find(x=>x.id===b.usado_por);return b.usado_por?`<span class="pill ok">Ya lo tiene${u?' · '+esc(u.nombre||u.email):''}</span>`:b.ajustes&&b.ajustes.estado?'<span class="pill warn">Listo · esperando su cuenta</span>':'<span class="pill">Sin armar</span>'};
